@@ -7,6 +7,32 @@ use crate::{
 
 use wgpu_ffx_shaders_spv::fsr3upscaler::Shaders;
 
+/// Translates one embedded FSR 3 SPIR-V compute shader to WGSL so it can be
+/// compiled on D3D12 (DXIL) as well as Vulkan (SPIR-V).
+fn spirv_to_wgsl(spirv: &[u8], label: &str) -> String {
+    let options = naga::front::spv::Options {
+        strict_capabilities: false,
+        ..Default::default()
+    };
+    let mut module = naga::front::spv::parse_u8_slice(spirv, &options)
+        .unwrap_or_else(|error| panic!("FSR3 SPIR-V frontend failed for '{label}': {error}"));
+    // Upstream FSR3 SPIR-V decorates a non-storage global; WGSL only permits
+    // memory decorations on storage buffers, so drop them on other spaces.
+    for (_, var) in module.global_variables.iter_mut() {
+        if !matches!(var.space, naga::AddressSpace::Storage { .. }) {
+            var.memory_decorations = naga::MemoryDecorations::empty();
+        }
+    }
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("FSR3 Naga validation failed for '{label}': {error:?}"));
+    naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
+        .unwrap_or_else(|error| panic!("FSR3 WGSL backend failed for '{label}': {error}"))
+}
+
 pub(crate) struct FsrPass {
     kind: FsrPassKind,
     pipeline: wgpu::ComputePipeline,
@@ -20,34 +46,16 @@ impl FsrPass {
         flags: FsrContextFlags,
         shaders: &Shaders,
     ) -> Self {
-        let shader_module = if device
-            .features()
-            .contains(wgpu::Features::PASSTHROUGH_SHADERS)
-        {
-            unsafe {
-                device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                    label: Some(kind.label()),
-                    entry_points: Cow::Owned(vec![wgpu::PassthroughShaderEntryPoint {
-                        name: Cow::Borrowed("main"),
-                        workgroup_size: (1, 1, 1),
-                    }]),
-                    spirv: Some(Cow::Borrowed(bytemuck::cast_slice(kind.shader(shaders)))),
-                    dxil: None,
-                    msl: None,
-                    hlsl: None,
-                    glsl: None,
-                    wgsl: None,
-                    metallib: None,
-                })
-            }
-        } else {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(kind.label()),
-                source: wgpu::ShaderSource::SpirV(std::borrow::Cow::Borrowed(
-                    bytemuck::cast_slice(kind.shader(shaders)),
-                )),
-            })
-        };
+        // Aurora fork: upstream ships SPIR-V (Vulkan) compute shaders. wgpu's
+        // D3D12 backend rejects SPIR-V passthrough modules ("Generic shader
+        // passthrough does not contain any code compatible with this backend").
+        // Translate the embedded SPIR-V to WGSL via Naga so wgpu compiles it
+        // natively for every backend (D3D12 -> HLSL/DXIL, Vulkan -> SPIR-V).
+        let spirv = kind.shader(shaders);
+        let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(kind.label()),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(spirv_to_wgsl(spirv, kind.label()))),
+        });
 
         let resources = kind.resources(flags);
 

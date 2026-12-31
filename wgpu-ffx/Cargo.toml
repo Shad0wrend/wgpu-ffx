@@ -18,6 +18,7 @@ half = { workspace = true, features = ["bytemuck"] }
 thiserror.workspace = true
 wgpu = { workspace = true, features = ["spirv", "wgsl"] }
 wgpu-ffx-shaders-spv.workspace = true
+naga.workspace = true
 
 pollster.workspace = true
 
