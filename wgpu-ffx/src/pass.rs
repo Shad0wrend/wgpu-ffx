@@ -52,9 +52,16 @@ impl FsrPass {
         // Translate the embedded SPIR-V to WGSL via Naga so wgpu compiles it
         // natively for every backend (D3D12 -> HLSL/DXIL, Vulkan -> SPIR-V).
         let spirv = kind.shader(shaders);
+        let wgsl = spirv_to_wgsl(spirv, kind.label());
+        if std::env::var("AURORA_DUMP_FSR_WGSL").as_deref() == Ok("1") {
+            let dir = std::env::temp_dir().join("aurora_fsr_wgsl");
+            let _ = std::fs::create_dir_all(&dir);
+            let name = kind.label().replace([' ', '/', '\\'], "_");
+            let _ = std::fs::write(dir.join(format!("{name}.wgsl")), &wgsl);
+        }
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(kind.label()),
-            source: wgpu::ShaderSource::Wgsl(Cow::Owned(spirv_to_wgsl(spirv, kind.label()))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(wgsl)),
         });
 
         let resources = kind.resources(flags);

@@ -67,7 +67,7 @@ impl BufferClearer {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader_source = clear_buffer_shader_source();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("BufferClearer::shader"),
+            label: Some("BufferClearer shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(shader_source)),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
